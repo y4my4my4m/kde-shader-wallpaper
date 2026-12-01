@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import secrets
 import stat
 import subprocess
 import sys
@@ -148,6 +149,17 @@ class Manager:
                 raise ManagerError(f'Contents changed unexpectedly; refusing removal: {path}')
             shutil.rmtree(path)
 
+    def quarantine(self, path):
+        # A partially copied/deleted tree can contain unknown user files.
+        # Preserve it intact rather than guessing which entries are safe to
+        # delete. It remains under the private manager directory for review.
+        if path.exists():
+            target = self.home / ('quarantine-' + secrets.token_hex(12))
+            if target.exists() or target.is_symlink():
+                raise ManagerError(f'Quarantine path already exists: {target}')
+            os.replace(path, target)
+            print(f'Preserved interrupted files at {target}', file=sys.stderr)
+
     def recover(self):
         s = self.state
         if not s:
@@ -156,6 +168,15 @@ class Manager:
             return
         phase = s.get('phase')
         if phase == 'active':
+            return
+        if phase == 'copying':
+            self.quarantine(self.stage)
+            previous_state = s['previous_state']
+            if previous_state is None:
+                self.statefile.unlink()
+                self.state = None
+            else:
+                self.save(previous_state)
             return
         if phase == 'installing':
             dest, backup, stage = map(self.digest_if, (self.dest, self.backup, self.stage))
@@ -175,6 +196,11 @@ class Manager:
                 self.statefile.unlink()
                 self.state = None
                 return
+            if dest == old and backup is None and stage is not None and stage != new:
+                self.quarantine(self.stage)
+                self.statefile.unlink()
+                self.state = None
+                return
         elif phase == 'updating':
             if self.digest_if(self.backup) != s['original_hash']:
                 raise ManagerError('Original backup changed during update; refusing recovery')
@@ -187,11 +213,22 @@ class Manager:
             if dest == new and previous is None and stage is None:
                 self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': new})
                 return
+            if dest == new and previous is not None and previous != old and stage is None:
+                self.quarantine(self.previous)
+                self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': new})
+                return
             if dest is None and previous == old:
                 os.replace(self.previous, self.dest)
                 dest, previous = old, None
             if dest == old and previous is None and stage == new:
                 self.remove_tree(self.stage, new)
+                self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': old})
+                return
+            if dest == old and previous is None and stage is None:
+                self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': old})
+                return
+            if dest == old and previous is None and stage is not None and stage != new:
+                self.quarantine(self.stage)
                 self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': old})
                 return
         elif phase == 'removing':
@@ -213,6 +250,11 @@ class Manager:
                 self.statefile.unlink()
                 self.state = None
                 return
+            if dest == original and previous is not None and previous != old and backup is None:
+                self.quarantine(self.previous)
+                self.statefile.unlink()
+                self.state = None
+                return
         raise ManagerError(f'Interrupted operation has unexpected contents; preserve and inspect {self.home}')
 
     def install(self, source):
@@ -229,6 +271,8 @@ class Manager:
         elif self.previous.exists() or self.stage.exists() or self.backup.exists():
             raise ManagerError('Unexpected manager files; refusing to overwrite them')
         original = self.digest_if(self.dest) if not s else s['original_hash']
+        # Record the operation before copytree creates any partial stage.
+        self.save({'phase': 'copying', 'previous_state': s})
         shutil.copytree(source, self.stage, symlinks=True)
         if fingerprint(self.stage) != new:
             raise ManagerError('Package changed while copying; stage preserved for inspection')
@@ -268,27 +312,46 @@ class Manager:
             return f' Manager files remain at {self.home}; inspect before removing them.'
 
 
+def show_message(kind, message):
+    if shutil.which('zenity'):
+        subprocess.run(['zenity', '--' + kind, '--title=Shader Wallpaper', '--text=' + message], check=False)
+    elif shutil.which('kdialog'):
+        option = '--error' if kind == 'error' else '--msgbox'
+        subprocess.run(['kdialog', '--title', 'Shader Wallpaper', option, message], check=False)
+
+
+def choose_action():
+    if shutil.which('zenity'):
+        cmd = ['zenity', '--list', '--title=Shader Wallpaper', '--text=Choose an action',
+               '--column=Action', 'Install or update', 'Uninstall and restore original']
+    elif shutil.which('kdialog'):
+        cmd = ['kdialog', '--title', 'Shader Wallpaper', '--menu', 'Choose an action',
+               'Install or update', 'Install or update',
+               'Uninstall and restore original', 'Uninstall and restore original']
+    else:
+        raise ManagerError('Install Zenity or KDialog for the GUI; use install or uninstall in a terminal')
+    choice = subprocess.run(cmd, text=True, stdout=subprocess.PIPE)
+    if choice.returncode:
+        return None
+    action = {'Install or update': 'install', 'Uninstall and restore original': 'uninstall'}.get(choice.stdout.strip())
+    if action is None:
+        raise ManagerError('Unrecognised action')
+    return action
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', nargs='?', choices=('install', 'uninstall'))
-    parser.add_argument('--gui', action='store_true', help='choose an action in a Zenity dialog')
+    parser.add_argument('--gui', action='store_true', help='choose an action in a Zenity or KDialog dialog')
     parser.add_argument('--package', type=Path, help='bundled precompiled wallpaper package (required for install)')
     args = parser.parse_args()
     action = args.action
     if args.gui:
         if action:
             parser.error('do not combine --gui with an action')
-        if not shutil.which('zenity'):
-            raise ManagerError('Zenity is required for the GUI; use the install or uninstall command in a terminal')
-        choice = subprocess.run(['zenity', '--list', '--title=Shader Wallpaper',
-                                 '--text=Choose an action', '--column=Action',
-                                 'Install or update', 'Uninstall and restore original'],
-                                text=True, stdout=subprocess.PIPE)
-        if choice.returncode:
-            return
-        action = {'Install or update': 'install', 'Uninstall and restore original': 'uninstall'}.get(choice.stdout.strip())
+        action = choose_action()
         if action is None:
-            raise ManagerError('Unrecognised action')
+            return
     if action is None:
         parser.error('choose install, uninstall or --gui')
     if action == 'install' and args.package is None:
@@ -303,13 +366,13 @@ def main():
         manager.close()
     print(result)
     if args.gui:
-        subprocess.run(['zenity', '--info', '--title=Shader Wallpaper', '--text=' + result], check=False)
+        show_message('info', result)
 
 if __name__ == '__main__':
     try:
         main()
     except (ManagerError, OSError, ValueError, json.JSONDecodeError) as exc:
         print(f'Shader Wallpaper manager: {exc}', file=sys.stderr)
-        if '--gui' in sys.argv and shutil.which('zenity'):
-            subprocess.run(['zenity', '--error', '--title=Shader Wallpaper', '--text=' + str(exc)], check=False)
+        if '--gui' in sys.argv:
+            show_message('error', str(exc))
         sys.exit(1)

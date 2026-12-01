@@ -11,7 +11,7 @@ python3 standalone-manager/manage.py uninstall
 python3 standalone-manager/manage.py --gui --package /path/to/package
 ```
 
-The GUI requires Zenity; the commands work in a terminal. `ldd -r` checks host
+The GUI uses Zenity or KDialog; the commands work in a terminal. `ldd -r` checks host
 library resolution without `LD_LIBRARY_PATH` and `LD_PRELOAD` before install.
 This does not prove that the plugin is ABI-compatible or that it renders.
 
@@ -24,6 +24,9 @@ operations recover on the next manager run when their contents match; otherwise
 recovery stops without deleting unexpected files. A lock on the wallpaper root
 directory serializes operations on Linux; the manager removes its own directory
 after uninstall only when it is empty. Unexpected files remain untouched.
+An interrupted copy may be retained in a quarantine directory for manual
+inspection; uninstall reports it and leaves it intact. Parent directories
+created when missing, such as `plasma/wallpapers`, are not removed.
 Deleting the AppImage itself does not invoke this manager; use Uninstall first.
 
 The manager preserves the external shader data directory. Its checks and

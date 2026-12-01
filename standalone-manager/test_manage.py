@@ -165,5 +165,61 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(manage.fingerprint(self.dest), old)
         self.assertEqual(m.state['phase'], 'active')
 
+    def test_interrupted_copy_is_quarantined_and_retry_works(self):
+        create_package(self.dest, 'original')
+        original = manage.fingerprint(self.dest)
+        m = self.manager()
+        def interrupted_copy(source, stage, **kwargs):
+            stage.mkdir()
+            (stage / 'partial-or-unknown').write_text('preserve this')
+            raise OSError('simulated interruption while copying')
+        with patch.object(manage.shutil, 'copytree', side_effect=interrupted_copy):
+            with self.assertRaises(OSError):
+                m.install(self.src)
+        self.assertEqual(m.state['phase'], 'copying')
+        m.recover()
+        self.assertEqual(manage.fingerprint(self.dest), original)
+        quarantines = list(m.home.glob('quarantine-*'))
+        self.assertEqual(len(quarantines), 1)
+        self.assertEqual((quarantines[0] / 'partial-or-unknown').read_text(), 'preserve this')
+        m.install(self.src)
+        m.uninstall()
+        self.assertEqual(manage.fingerprint(self.dest), original)
+        self.assertTrue(quarantines[0].exists())
+
+    def test_interrupted_stage_removal_restores_active_update_journal(self):
+        m = self.manager()
+        m.install(self.src)
+        old = m.state.copy()
+        m.save({**old, 'phase': 'updating', 'new_hash': 'future'})
+        m.recover()
+        self.assertEqual(m.state, old)
+
+    def test_interrupted_update_copy_restores_prior_active_state(self):
+        m = self.manager()
+        m.install(self.src)
+        old = m.state.copy()
+        newer = self.base / 'newer'
+        create_package(newer, 'two')
+        def interrupted_copy(source, stage, **kwargs):
+            stage.mkdir()
+            (stage / 'unfinished').write_text('preserve')
+            raise OSError('interrupted')
+        with patch.object(manage.shutil, 'copytree', side_effect=interrupted_copy):
+            with self.assertRaises(OSError):
+                m.install(newer)
+        m.recover()
+        self.assertEqual(m.state, old)
+        self.assertEqual(manage.fingerprint(self.dest), old['installed_hash'])
+        self.assertEqual(len(list(m.home.glob('quarantine-*/unfinished'))), 1)
+
+    def test_gui_uses_kdialog_when_zenity_unavailable(self):
+        def find(name):
+            return '/usr/bin/kdialog' if name == 'kdialog' else None
+        with patch.object(manage.shutil, 'which', side_effect=find), \
+             patch.object(manage.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'Install or update\n')) as run:
+            self.assertEqual(manage.choose_action(), 'install')
+            self.assertEqual(run.call_args.args[0][0], 'kdialog')
+
 if __name__ == '__main__':
     unittest.main()
