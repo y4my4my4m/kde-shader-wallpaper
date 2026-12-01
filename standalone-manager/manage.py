@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Install a bundled Plasma wallpaper package with a recoverable original.
+
+No Plasma configuration or separate shader data directory is modified.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+PLUGIN = 'online.knowmad.shaderwallpaper'
+OWNED = '.shader-wallpaper-appimage-manager'
+
+class ManagerError(Exception):
+    pass
+
+
+def check_path(path):
+    """Refuse symlink traversal, including dangling components."""
+    path = Path(os.path.abspath(path))
+    for p in reversed((path, *path.parents)):
+        if p.is_symlink():
+            raise ManagerError(f'Symlink is not supported: {p}')
+    return path
+
+
+def fingerprint(path):
+    """Hash names, modes and contents; reject links, devices and foreign files."""
+    root = check_path(path)
+    digest = hashlib.sha256()
+    uid = os.getuid()
+    if not root.is_dir():
+        raise ManagerError(f'Expected directory: {root}')
+    for parent, dirs, files in os.walk(root, followlinks=False):
+        for name in sorted(dirs + files):
+            p = Path(parent) / name
+            st = p.lstat()
+            if st.st_uid != uid or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                raise ManagerError(f'Unsafe ownership or file type: {p}')
+            rel = p.relative_to(root).as_posix().encode()
+            digest.update(len(rel).to_bytes(8, 'big') + rel)
+            digest.update(stat.S_IMODE(st.st_mode).to_bytes(4, 'big'))
+            digest.update(b'd' if stat.S_ISDIR(st.st_mode) else b'f')
+            if stat.S_ISREG(st.st_mode):
+                digest.update(st.st_size.to_bytes(8, 'big'))
+                with p.open('rb') as f:
+                    for block in iter(lambda: f.read(1024 * 1024), b''):
+                        digest.update(block)
+    st = root.stat()
+    if st.st_uid != uid:
+        raise ManagerError(f'Directory not owned by current user: {root}')
+    return digest.hexdigest()
+
+
+def valid_package(path):
+    h = fingerprint(path)
+    try:
+        metadata = json.loads((path / 'metadata.json').read_text())
+        if metadata['KPlugin']['Id'] != PLUGIN:
+            raise ValueError('unexpected plugin ID')
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ManagerError(f'Invalid wallpaper package: {exc}') from exc
+    for rel in ('contents/ui/main.qml', 'contents/ui/shaderwallpaper/qmldir',
+                'contents/ui/shaderwallpaper/libshaderwallpaperplugin.so'):
+        if not (path / rel).is_file():
+            raise ManagerError(f'Bundled engine file missing: {rel}')
+    # Plasma loads the engine into its own process. Check against host libraries,
+    # never against a potentially incompatible AppImage LD_LIBRARY_PATH.
+    env = os.environ.copy()
+    env.pop('LD_LIBRARY_PATH', None)
+    env.pop('LD_PRELOAD', None)
+    module = path / 'contents/ui/shaderwallpaper/libshaderwallpaperplugin.so'
+    result = subprocess.run(['ldd', '-r', str(module)], env=env, text=True,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    if result.returncode or 'not found' in result.stdout or 'undefined symbol' in result.stdout:
+        raise ManagerError(f'Engine is incompatible with host libraries:\n{result.stdout.strip()}')
+    return h
+
+
+class Manager:
+    def __init__(self, data_home):
+        self.data = check_path(data_home)
+        if not self.data.is_absolute():
+            raise ManagerError('XDG_DATA_HOME must be absolute')
+        self.root = check_path(self.data / 'plasma/wallpapers')
+        self.root.mkdir(parents=True, exist_ok=True)
+        if self.root.stat().st_uid != os.getuid():
+            raise ManagerError(f'Wallpaper directory is not owned by current user: {self.root}')
+        self.home = check_path(self.root / OWNED)
+        self.home.mkdir(mode=0o700, exist_ok=True)
+        st = self.home.stat()
+        if st.st_uid != os.getuid() or st.st_mode & 0o077:
+            raise ManagerError(f'Manager directory must be private and user-owned: {self.home}')
+        self.dest = self.root / PLUGIN
+        self.backup = self.home / 'original'
+        self.stage = self.home / 'stage'
+        self.previous = self.home / 'previous'
+        self.statefile = self.home / 'state.json'
+        lock_path = self.home / 'lock'
+        for p in (self.dest, self.backup, self.stage, self.previous, self.statefile, lock_path):
+            check_path(p)
+        fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+        self.lock = os.fdopen(fd, 'a')
+        try:
+            if os.fstat(self.lock.fileno()).st_uid != os.getuid():
+                raise ManagerError(f'Lock file not owned by current user: {lock_path}')
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.state = json.loads(self.statefile.read_text()) if self.statefile.exists() else None
+            self.recover()
+        except BaseException:
+            self.lock.close()
+            raise
+
+    def close(self):
+        self.lock.close()
+
+    def save(self, value):
+        fd, name = tempfile.mkstemp(prefix='.state-', dir=self.home)
+        try:
+            with os.fdopen(fd, 'w') as f:
+                json.dump(value, f, sort_keys=True)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(name, self.statefile)
+            self.state = value
+        finally:
+            if os.path.exists(name):
+                os.unlink(name)
+
+    def digest_if(self, path):
+        return fingerprint(path) if path.exists() else None
+
+    def remove_tree(self, path, expected):
+        if path.exists():
+            if fingerprint(path) != expected:
+                raise ManagerError(f'Contents changed unexpectedly; refusing removal: {path}')
+            shutil.rmtree(path)
+
+    def recover(self):
+        s = self.state
+        if not s:
+            if any(p.exists() for p in (self.backup, self.stage, self.previous)):
+                raise ManagerError(f'Unrecognised manager files in {self.home}; preserve and inspect them')
+            return
+        phase = s.get('phase')
+        if phase == 'active':
+            return
+        if phase == 'installing':
+            dest, backup, stage = map(self.digest_if, (self.dest, self.backup, self.stage))
+            old, new = s['original_hash'], s['installed_hash']
+            if dest == new and stage is None and backup == old:
+                self.save({**s, 'phase': 'active'})
+                return
+            if backup == old and old is not None and dest is None:
+                os.replace(self.backup, self.dest)
+                dest, backup = old, None
+            if dest == old and backup is None and stage == new:
+                self.remove_tree(self.stage, new)
+                self.statefile.unlink()
+                self.state = None
+                return
+            if dest == old and backup is None and stage is None:
+                self.statefile.unlink()
+                self.state = None
+                return
+        elif phase == 'updating':
+            if self.digest_if(self.backup) != s['original_hash']:
+                raise ManagerError('Original backup changed during update; refusing recovery')
+            dest, previous, stage = map(self.digest_if, (self.dest, self.previous, self.stage))
+            old, new = s['installed_hash'], s['new_hash']
+            if dest == new and previous == old and stage is None:
+                self.remove_tree(self.previous, old)
+                self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': new})
+                return
+            if dest == new and previous is None and stage is None:
+                self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': new})
+                return
+            if dest is None and previous == old:
+                os.replace(self.previous, self.dest)
+                dest, previous = old, None
+            if dest == old and previous is None and stage == new:
+                self.remove_tree(self.stage, new)
+                self.save({'phase': 'active', 'original_hash': s['original_hash'], 'installed_hash': old})
+                return
+        elif phase == 'removing':
+            dest, previous, backup = map(self.digest_if, (self.dest, self.previous, self.backup))
+            old, original = s['installed_hash'], s['original_hash']
+            if dest == old and previous is None and backup == original:
+                os.replace(self.dest, self.previous)
+                dest, previous = None, old
+            if dest is None and previous == old and backup == original:
+                if original is not None:
+                    os.replace(self.backup, self.dest)
+                dest, backup = original, None
+            if dest == original and previous == old and backup is None:
+                self.remove_tree(self.previous, old)
+                self.statefile.unlink()
+                self.state = None
+                return
+            if dest == original and previous is None and backup is None:
+                self.statefile.unlink()
+                self.state = None
+                return
+        raise ManagerError(f'Interrupted operation has unexpected contents; preserve and inspect {self.home}')
+
+    def install(self, source):
+        source = check_path(source)
+        new = valid_package(source)
+        s = self.state
+        if s:
+            if s.get('phase') != 'active' or self.digest_if(self.dest) != s['installed_hash']:
+                raise ManagerError('Installed package changed; refusing to overwrite it')
+            if self.digest_if(self.backup) != s['original_hash']:
+                raise ManagerError('Original backup changed; refusing to proceed')
+            if new == s['installed_hash']:
+                return 'Already installed.'
+        elif self.previous.exists() or self.stage.exists() or self.backup.exists():
+            raise ManagerError('Unexpected manager files; refusing to overwrite them')
+        original = self.digest_if(self.dest) if not s else s['original_hash']
+        shutil.copytree(source, self.stage, symlinks=True)
+        if fingerprint(self.stage) != new:
+            raise ManagerError('Package changed while copying; stage preserved for inspection')
+        if s:
+            self.save({**s, 'phase': 'updating', 'new_hash': new})
+            os.replace(self.dest, self.previous)
+            os.replace(self.stage, self.dest)
+            self.recover()
+        else:
+            self.save({'phase': 'installing', 'original_hash': original, 'installed_hash': new})
+            if original is not None:
+                os.replace(self.dest, self.backup)
+            os.replace(self.stage, self.dest)
+            self.recover()
+        return 'Installed. Restart Plasma or log out and back in to load the engine.'
+
+    def uninstall(self):
+        s = self.state
+        if not s:
+            return 'Nothing is installed by this manager.'
+        if self.digest_if(self.dest) != s['installed_hash']:
+            raise ManagerError('Installed package changed; refusing to remove it')
+        if self.digest_if(self.backup) != s['original_hash']:
+            raise ManagerError('Original backup changed; refusing to restore it')
+        self.save({**s, 'phase': 'removing'})
+        self.recover()
+        return 'Removed the managed package and restored the original if present. Restart Plasma or log out and back in.'
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', nargs='?', choices=('install', 'uninstall'))
+    parser.add_argument('--gui', action='store_true', help='choose an action in a Zenity dialog')
+    parser.add_argument('--package', type=Path, help='bundled precompiled wallpaper package (required for install)')
+    args = parser.parse_args()
+    action = args.action
+    if args.gui:
+        if action:
+            parser.error('do not combine --gui with an action')
+        if not shutil.which('zenity'):
+            raise ManagerError('Zenity is required for the GUI; use the install or uninstall command in a terminal')
+        choice = subprocess.run(['zenity', '--list', '--title=Shader Wallpaper',
+                                 '--text=Choose an action', '--column=Action',
+                                 'Install or update', 'Uninstall and restore original'],
+                                text=True, stdout=subprocess.PIPE)
+        if choice.returncode:
+            return
+        action = {'Install or update': 'install', 'Uninstall and restore original': 'uninstall'}.get(choice.stdout.strip())
+        if action is None:
+            raise ManagerError('Unrecognised action')
+    if action is None:
+        parser.error('choose install, uninstall or --gui')
+    if action == 'install' and args.package is None:
+        parser.error('--package is required for install')
+    xdg = os.environ.get('XDG_DATA_HOME') or str(Path.home() / '.local/share')
+    if not os.path.isabs(xdg):
+        raise ManagerError('XDG_DATA_HOME must be absolute')
+    manager = Manager(Path(xdg))
+    try:
+        result = manager.install(args.package) if action == 'install' else manager.uninstall()
+    finally:
+        manager.close()
+    print(result)
+    if args.gui:
+        subprocess.run(['zenity', '--info', '--title=Shader Wallpaper', '--text=' + result], check=False)
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ManagerError, OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f'Shader Wallpaper manager: {exc}', file=sys.stderr)
+        if '--gui' in sys.argv and shutil.which('zenity'):
+            subprocess.run(['zenity', '--error', '--title=Shader Wallpaper', '--text=' + str(exc)], check=False)
+        sys.exit(1)
