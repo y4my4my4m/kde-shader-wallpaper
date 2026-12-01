@@ -69,8 +69,9 @@ compile the engine on the target machine. The binary must be compatible with
 the target's installed Plasma, Qt and KDE libraries; use a build made for
 the target distribution.
 
-Run the AppImage to install or update its Plasma integration, then select
-Shader Wallpaper in Plasma's wallpaper settings. To opt in to cleanup, run
+Run the AppImage to install or update its Plasma integration. Restart Plasma
+or log out and back in to load the engine, then select Shader Wallpaper in
+Plasma's wallpaper settings. To opt in to cleanup, run
 the AppImage with the `uninstall` argument before deleting it:
 
 ```bash
