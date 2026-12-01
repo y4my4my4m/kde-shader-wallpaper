@@ -97,33 +97,34 @@ class Manager:
         self.root.mkdir(parents=True, exist_ok=True)
         if self.root.stat().st_uid != os.getuid():
             raise ManagerError(f'Wallpaper directory is not owned by current user: {self.root}')
-        self.home = check_path(self.root / OWNED)
-        self.home.mkdir(mode=0o700, exist_ok=True)
-        st = self.home.stat()
-        if st.st_uid != os.getuid() or st.st_mode & 0o077:
-            raise ManagerError(f'Manager directory must be private and user-owned: {self.home}')
-        self.dest = self.root / PLUGIN
-        self.backup = self.home / 'original'
-        self.stage = self.home / 'stage'
-        self.previous = self.home / 'previous'
-        self.statefile = self.home / 'state.json'
-        lock_path = self.home / 'lock'
-        for p in (self.dest, self.backup, self.stage, self.previous, self.statefile, lock_path):
-            check_path(p)
-        fd = os.open(lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
-        self.lock = os.fdopen(fd, 'a')
+        # Lock the stable parent directory, not an inode that uninstall removes.
+        # This prevents a second manager from acquiring a new, unrelated lock
+        # while the first still holds the previous one.
+        self.lock_fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
-            if os.fstat(self.lock.fileno()).st_uid != os.getuid():
-                raise ManagerError(f'Lock file not owned by current user: {lock_path}')
-            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(self.lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.home = check_path(self.root / OWNED)
+            self.home.mkdir(mode=0o700, exist_ok=True)
+            st = self.home.stat()
+            if st.st_uid != os.getuid() or st.st_mode & 0o077:
+                raise ManagerError(f'Manager directory must be private and user-owned: {self.home}')
+            self.dest = self.root / PLUGIN
+            self.backup = self.home / 'original'
+            self.stage = self.home / 'stage'
+            self.previous = self.home / 'previous'
+            self.statefile = self.home / 'state.json'
+            for p in (self.dest, self.backup, self.stage, self.previous, self.statefile):
+                check_path(p)
             self.state = json.loads(self.statefile.read_text()) if self.statefile.exists() else None
             self.recover()
         except BaseException:
-            self.lock.close()
+            self.close()
             raise
 
     def close(self):
-        self.lock.close()
+        if self.lock_fd is not None:
+            os.close(self.lock_fd)
+            self.lock_fd = None
 
     def save(self, value):
         fd, name = tempfile.mkstemp(prefix='.state-', dir=self.home)
@@ -247,14 +248,24 @@ class Manager:
     def uninstall(self):
         s = self.state
         if not s:
-            return 'Nothing is installed by this manager.'
+            return 'Nothing is installed by this manager.' + self.cleanup()
         if self.digest_if(self.dest) != s['installed_hash']:
             raise ManagerError('Installed package changed; refusing to remove it')
         if self.digest_if(self.backup) != s['original_hash']:
             raise ManagerError('Original backup changed; refusing to restore it')
         self.save({**s, 'phase': 'removing'})
         self.recover()
-        return 'Removed the managed package and restored the original if present. Restart Plasma or log out and back in.'
+        return ('Removed the managed package and restored the original if present. '
+                'Restart Plasma or log out and back in.' + self.cleanup())
+
+    def cleanup(self):
+        # rmdir never removes unknown files. This runs while the parent lock is
+        # still held; another manager cannot create files under this directory.
+        try:
+            self.home.rmdir()
+            return ''
+        except OSError:
+            return f' Manager files remain at {self.home}; inspect before removing them.'
 
 
 def main():

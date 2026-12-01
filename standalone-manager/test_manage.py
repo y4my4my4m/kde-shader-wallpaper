@@ -55,6 +55,31 @@ class Lifecycle(unittest.TestCase):
         m.uninstall()
         self.assertEqual(manage.fingerprint(self.dest), old)
         self.assertEqual((self.dest / 'custom.frag').read_text(), 'custom shader')
+        self.assertFalse(m.home.exists())
+
+    def test_concurrent_manager_refused_until_parent_lock_released(self):
+        first = self.manager()
+        with self.assertRaises(BlockingIOError):
+            manage.Manager(self.data)
+        env = {**os.environ, 'XDG_DATA_HOME': str(self.data)}
+        competing = subprocess.Popen([os.sys.executable, str(Path(manage.__file__)), 'uninstall'],
+                                     env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        _, error = competing.communicate(timeout=5)
+        self.assertNotEqual(competing.returncode, 0)
+        self.assertIn('Shader Wallpaper manager:', error)
+        first.close()
+        second = self.manager()
+        self.assertEqual(second.uninstall(), 'Nothing is installed by this manager.')
+        self.assertFalse(second.home.exists())
+
+    def test_uninstall_preserves_unknown_manager_files(self):
+        m = self.manager()
+        m.install(self.src)
+        unknown = m.home / 'unknown'
+        unknown.write_text('do not delete')
+        result = m.uninstall()
+        self.assertIn('Manager files remain', result)
+        self.assertEqual(unknown.read_text(), 'do not delete')
 
     def test_no_original_and_modified_package_preserved(self):
         m = self.manager()

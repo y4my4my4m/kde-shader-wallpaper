@@ -21,9 +21,10 @@ first original backup. Each tree is fingerprinted: if the installed package
 or original backup changes, the manager refuses to overwrite or remove it.
 Symlinked or foreign-owned trees are also refused. Journaled interrupted
 operations recover on the next manager run when their contents match; otherwise
-recovery stops without deleting unexpected files. The small private manager
-folder and lock file remain after uninstall. Deleting the AppImage itself does
-not invoke this manager; use Uninstall first.
+recovery stops without deleting unexpected files. A lock on the wallpaper root
+directory serializes operations on Linux; the manager removes its own directory
+after uninstall only when it is empty. Unexpected files remain untouched.
+Deleting the AppImage itself does not invoke this manager; use Uninstall first.
 
 The manager preserves the external shader data directory. Its checks and
 same-filesystem renames protect against interrupted processes, not all storage
