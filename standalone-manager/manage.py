@@ -32,8 +32,8 @@ def check_path(path):
     return path
 
 
-def fingerprint(path):
-    """Hash names, modes and contents; reject links, devices and foreign files."""
+def fingerprint(path, require_owner=True):
+    """Hash a tree; reject links/devices, and foreign-owned mutable trees."""
     root = check_path(path)
     digest = hashlib.sha256()
     uid = os.getuid()
@@ -44,7 +44,7 @@ def fingerprint(path):
         for name in sorted(dirs + files):
             p = Path(parent) / name
             st = p.lstat()
-            if st.st_uid != uid or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+            if (require_owner and st.st_uid != uid) or not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
                 raise ManagerError(f'Unsafe ownership or file type: {p}')
             rel = p.relative_to(root).as_posix().encode()
             digest.update(len(rel).to_bytes(8, 'big') + rel)
@@ -56,13 +56,15 @@ def fingerprint(path):
                     for block in iter(lambda: f.read(1024 * 1024), b''):
                         digest.update(block)
     st = root.stat()
-    if st.st_uid != uid:
+    if require_owner and st.st_uid != uid:
         raise ManagerError(f'Directory not owned by current user: {root}')
     return digest.hexdigest()
 
 
 def valid_package(path):
-    h = fingerprint(path)
+    # AppImage SquashFS entries can be owned by root even when mounted by the
+    # current user. Only our copied, mutable destination must be user-owned.
+    h = fingerprint(path, require_owner=False)
     try:
         metadata = json.loads((path / 'metadata.json').read_text())
         if metadata['KPlugin']['Id'] != PLUGIN:

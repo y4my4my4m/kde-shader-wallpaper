@@ -72,6 +72,15 @@ class Lifecycle(unittest.TestCase):
             self.manager()
         self.assertTrue((external / 'contents/ui/main.qml').is_file())
 
+    def test_source_may_have_foreign_ownership_but_installed_tree_may_not(self):
+        # Simulate the UID reported by a SquashFS AppImage mount. A source
+        # tree is read-only input; managed trees must remain user-owned.
+        with patch.object(manage.os, 'getuid', return_value=os.getuid() + 1):
+            with self.assertRaises(manage.ManagerError):
+                manage.fingerprint(self.src)
+            self.assertTrue(manage.fingerprint(self.src, require_owner=False))
+            self.assertTrue(manage.valid_package(self.src))
+
     def test_incompatible_engine_never_replaces_original(self):
         create_package(self.dest, 'original')
         before = manage.fingerprint(self.dest)
