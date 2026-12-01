@@ -8,11 +8,11 @@ its Qt/KDE dependencies must be compatible with the bundled engine.
 ```
 python3 standalone-manager/manage.py install --package /path/to/package
 python3 standalone-manager/manage.py uninstall
-python3 standalone-manager/manage.py --gui --package /path/to/package
 ```
 
-The GUI uses Zenity or KDialog; the commands work in a terminal. `ldd -r` checks host
-library resolution without `LD_LIBRARY_PATH` and `LD_PRELOAD` before install.
+The AppImage invokes install by default. Run it with `uninstall` to opt in to
+cleanup and restoration. No GUI dialog is shown. `ldd -r` checks host library
+resolution without `LD_LIBRARY_PATH` and `LD_PRELOAD` before install.
 This does not prove that the plugin is ABI-compatible or that it renders.
 
 The existing user package is moved into a private, same-filesystem manager
@@ -27,7 +27,8 @@ after uninstall only when it is empty. Unexpected files remain untouched.
 An interrupted copy may be retained in a quarantine directory for manual
 inspection; uninstall reports it and leaves it intact. Parent directories
 created when missing, such as `plasma/wallpapers`, are not removed.
-Deleting the AppImage itself does not invoke this manager; use Uninstall first.
+Deleting the AppImage itself does not invoke this manager; run the `uninstall`
+command first if you want cleanup.
 
 The manager preserves the external shader data directory. Its checks and
 same-filesystem renames protect against interrupted processes, not all storage

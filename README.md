@@ -69,14 +69,18 @@ compile the engine on the target machine. The binary must be compatible with
 the target's installed Plasma, Qt and KDE libraries; use a build made for
 the target distribution.
 
-The graphical manager uses Zenity or KDialog. If neither is present, use the
-AppImage's `install` and `uninstall` terminal arguments; a desktop notification
-is shown when `notify-send` is available.
+Run the AppImage to install or update its Plasma integration, then select
+Shader Wallpaper in Plasma's wallpaper settings. To opt in to cleanup, run
+the AppImage with the `uninstall` argument before deleting it:
 
-Open the AppImage and choose Install, then select Shader Wallpaper in Plasma's
-wallpaper settings. Choose Uninstall in the same AppImage before deleting it
-to remove the integration and restore the previous package. User shader data
-is preserved. Deleting the AppImage file alone cannot run cleanup.
+```bash
+./Shader-Wallpaper.AppImage uninstall
+```
+
+Use the actual filename in that command. Uninstall removes the managed
+integration, restores any prior package, and preserves user shader data.
+Deleting the AppImage alone cannot run cleanup. For actionable installation
+errors, run the AppImage from a terminal; desktop launch has no popup.
 
 Build the AppImage using `bash packaging/appimage/build.sh`; the usual build
 dependencies and [appimagetool](https://github.com/AppImage/appimagetool)

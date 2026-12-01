@@ -213,19 +213,45 @@ class Lifecycle(unittest.TestCase):
         self.assertEqual(manage.fingerprint(self.dest), old['installed_hash'])
         self.assertEqual(len(list(m.home.glob('quarantine-*/unfinished'))), 1)
 
-    def test_gui_uses_kdialog_when_zenity_unavailable(self):
-        def find(name):
-            return '/usr/bin/kdialog' if name == 'kdialog' else None
-        with patch.object(manage.shutil, 'which', side_effect=find), \
-             patch.object(manage.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'Install or update\n')) as run:
-            self.assertEqual(manage.choose_action(), 'install')
-            self.assertEqual(run.call_args.args[0][0], 'kdialog')
+    def test_cli_defaults_to_install(self):
+        env = {**os.environ, 'XDG_DATA_HOME': str(self.data)}
+        with patch.object(manage.sys, 'argv', ['manage.py', '--package', str(self.src)]), \
+             patch.dict(os.environ, env, clear=True):
+            manage.main()
+        self.assertEqual(manage.fingerprint(self.dest), manage.fingerprint(self.src))
 
-    def test_missing_dialog_uses_desktop_notification(self):
-        with patch.object(manage.shutil, 'which', side_effect=lambda name: name == 'notify-send'), \
-             patch.object(manage.subprocess, 'run') as run:
-            manage.show_message('error', 'Install Zenity or KDialog')
-            self.assertEqual(run.call_args.args[0][0], 'notify-send')
+    def test_cli_uninstall_is_explicit_and_restores_original(self):
+        create_package(self.dest, 'original')
+        original = manage.fingerprint(self.dest)
+        env = {**os.environ, 'XDG_DATA_HOME': str(self.data)}
+        with patch.dict(os.environ, env, clear=True):
+            with patch.object(manage.sys, 'argv', ['manage.py', '--package', str(self.src)]):
+                manage.main()
+            with patch.object(manage.sys, 'argv', ['manage.py', 'uninstall']):
+                manage.main()
+        self.assertEqual(manage.fingerprint(self.dest), original)
+        self.assertFalse((self.root / manage.OWNED).exists())
+
+class Launcher(unittest.TestCase):
+    def test_apprun_defaults_to_install_and_forwards_uninstall(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = root / 'usr/bin'
+            bindir.mkdir(parents=True)
+            output = root / 'args'
+            runtime = bindir / 'python3'
+            runtime.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$TEST_ARGS"\n')
+            runtime.chmod(0o755)
+            launcher = root / 'AppRun'
+            launcher.write_bytes((Path(__file__).resolve().parent.parent / 'packaging/appimage/AppRun').read_bytes())
+            launcher.chmod(0o755)
+            env = {**os.environ, 'TEST_ARGS': str(output)}
+            for args, expected in (([], 'install'), (['uninstall'], 'uninstall')):
+                subprocess.run([str(launcher), *args], env=env, check=True)
+                actual = output.read_text().splitlines()
+                self.assertEqual(actual[1], expected)
+                self.assertEqual(actual[2], '--package')
+                self.assertEqual(actual[3], str(root / 'usr/share/shader-wallpaper/package'))
 
 if __name__ == '__main__':
     unittest.main()

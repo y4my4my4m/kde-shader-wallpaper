@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Name=Shader Wallpaper
-Comment=Manage the Shader Wallpaper Plasma integration
+Comment=Run Shader Wallpaper on Plasma
 Exec=AppRun
 Icon=shader-wallpaper-installer
 Categories=Settings;DesktopSettings;

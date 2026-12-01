@@ -6,5 +6,5 @@ export PYTHONHOME="$appdir/usr"
 export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
 unset PYTHONPATH
 export LD_LIBRARY_PATH="$appdir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-[ "$#" -gt 0 ] || set -- --gui
+[ "$#" -gt 0 ] || set -- install
 exec "$appdir/usr/bin/python3" "$appdir/usr/share/shader-wallpaper/manager/manage.py" "$@" --package "$appdir/usr/share/shader-wallpaper/package"
