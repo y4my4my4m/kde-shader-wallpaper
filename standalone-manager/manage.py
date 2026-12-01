@@ -40,6 +40,7 @@ def fingerprint(path):
     if not root.is_dir():
         raise ManagerError(f'Expected directory: {root}')
     for parent, dirs, files in os.walk(root, followlinks=False):
+        dirs.sort()
         for name in sorted(dirs + files):
             p = Path(parent) / name
             st = p.lstat()
