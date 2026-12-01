@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Shader Wallpaper Installer
-Comment=Build and install the Plasma wallpaper plugin
+Name=Shader Wallpaper
+Comment=Manage the Shader Wallpaper Plasma integration
 Exec=AppRun
 Icon=shader-wallpaper-installer
 Categories=Settings;DesktopSettings;
-Terminal=true
+Terminal=false

@@ -9,16 +9,31 @@ tool="${APPIMAGETOOL:-appimagetool}"
 command -v "$tool" >/dev/null || { echo "appimagetool not found: set APPIMAGETOOL to its path" >&2; exit 1; }
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/shader-wallpaper-appdir.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
-"$root/scripts/package-kde-store.sh" --output "$tmp/archive"
-archives=("$tmp"/archive/shader-wallpaper-*.tar.gz)
-[ "${#archives[@]}" -eq 1 ] && [ -f "${archives[0]}" ] || { echo 'Expected one package archive.' >&2; exit 1; }
+pkg="$tmp/package"
+cp -a "$root/package" "$pkg"
+# A build output copied from a developer checkout must never be reused.
+rm -rf -- "$pkg/contents/ui/shaderwallpaper"
+cmake -S "$root" -B "$tmp/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_SKIP_RPATH=TRUE -DSHADERWALLPAPER_PACKAGE_DIR="$pkg"
+cmake --build "$tmp/build" --parallel "${JOBS:-2}"
+module="$pkg/contents/ui/shaderwallpaper/libshaderwallpaperplugin.so"
+[ -f "$module" ] || { echo 'Built QML module is missing.' >&2; exit 1; }
 appdir="$tmp/ShaderWallpaper.AppDir"
-mkdir -p "$appdir"
+mkdir -p "$appdir/usr/share/shader-wallpaper"
+python_bin="$(command -v python3)"
+python_version="$(python3 -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+python_stdlib="$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')"
+python_libdir="$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')"
+python_soname="$(python3 -c 'import sysconfig; print(sysconfig.get_config_var("INSTSONAME"))')"
+mkdir -p "$appdir/usr/bin" "$appdir/usr/lib" "$appdir/usr/lib64"
+cp -L "$python_bin" "$appdir/usr/bin/python3"
+cp -L "$python_libdir/$python_soname" "$appdir/usr/lib/$python_soname"
+tar -C "$(dirname "$python_stdlib")" --exclude="python$python_version/site-packages" --exclude="python$python_version/__pycache__" -cf - "python$python_version" | tar -C "$appdir/usr/lib64" -xf -
+cp -a "$pkg" "$appdir/usr/share/shader-wallpaper/package"
+cp -a "$root/standalone-manager" "$appdir/usr/share/shader-wallpaper/manager"
 cp "$root/packaging/appimage/AppRun" "$appdir/AppRun"
 chmod +x "$appdir/AppRun"
 cp "$root/packaging/appimage/shader-wallpaper-installer.desktop" "$appdir/"
-cp "$root/packaging/appimage/shader-wallpaper-installer.svg" "$appdir/"
 cp "$root/packaging/appimage/shader-wallpaper-installer.png" "$appdir/"
-cp "${archives[0]}" "$appdir/shader-wallpaper.tar.gz"
-version="$(basename "${archives[0]}" .tar.gz)"
-ARCH="${ARCH:-$(uname -m)}" "$tool" "$appdir" "$out/${version}-installer-$(uname -m).AppImage"
+version="$(sed -n 's/.*"Version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pkg/metadata.json" | head -n1)"
+[ -n "$version" ] || { echo 'Package version is missing.' >&2; exit 1; }
+ARCH="${ARCH:-$(uname -m)}" "$tool" "$appdir" "$out/shader-wallpaper-$version-$(uname -m).AppImage"

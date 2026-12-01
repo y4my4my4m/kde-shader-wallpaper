@@ -60,22 +60,24 @@ Packages include the engine, so there is no setup step.
 - **Arch Linux, Manjaro**: `cd packaging/arch && makepkg -si`
 - **Fedora, openSUSE**: build an RPM from `packaging/rpm/plasma-wallpaper-shader.spec`
 
-### AppImage installer
+### AppImage
 
-The AppImage is an installer, not a standalone wallpaper: Plasma loads the
-engine inside its own process, so the engine must match the host's Qt and KDE
-libraries. Run the installer in a terminal; it builds and installs the plugin
-for the current user. A compiler and the development packages listed below
-are required. The installer can offer to install them. Restart Plasma or log
-out and back in after installation.
-Before upgrading, the installer backs up the old package under
-`$XDG_DATA_HOME/shaderwallpaper-backups/` (or
-`~/.local/share/shaderwallpaper-backups/` when unset). Legacy user data in
-that backup is preserved for manual recovery; it is not automatically migrated.
+The AppImage includes a prebuilt wallpaper engine, shader collection, and
+manager. It installs a Plasma wallpaper package for the current user, so
+Plasma can keep desktop icons and widgets above the wallpaper. It does not
+compile the engine on the target machine. The binary must be compatible with
+the target's installed Plasma, Qt and KDE libraries; use a build made for
+the target distribution.
 
-To build the installer from a checkout, install [appimagetool](https://github.com/AppImage/appimagetool)
-and run `bash packaging/appimage/build.sh`. Set `APPIMAGETOOL` to its path if
-it is not on `PATH`. The resulting AppImage is written to `build/dist/`.
+Open the AppImage and choose Install, then select Shader Wallpaper in Plasma's
+wallpaper settings. Choose Uninstall in the same AppImage before deleting it
+to remove the integration and restore the previous package. User shader data
+is preserved. Deleting the AppImage file alone cannot run cleanup.
+
+Build the AppImage using `bash packaging/appimage/build.sh`; the usual build
+dependencies and [appimagetool](https://github.com/AppImage/appimagetool)
+are required on the build machine. Set `APPIMAGETOOL` to its path if needed.
+The output is written to `build/dist/`.
 
 ### From source
 

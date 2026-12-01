@@ -1,49 +1,10 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
-
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [ "${1:-}" = "--help" ]; then
-    echo 'Shader Wallpaper AppImage: builds and installs the Plasma plugin for the current user.'
-    echo 'Requires Plasma 6, a compiler, CMake, and matching Qt/KDE development packages.'
-    exit 0
-fi
-if [ "$#" -ne 0 ]; then echo "Unknown argument: $1" >&2; exit 2; fi
-command -v tar >/dev/null || { echo 'tar is required.' >&2; exit 1; }
-command -v kpackagetool6 >/dev/null || { echo 'kpackagetool6 is required.' >&2; exit 1; }
-data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
-case "$data_home" in /*) ;; *) echo 'XDG_DATA_HOME must be an absolute path.' >&2; exit 1;; esac
-root="$data_home/plasma/wallpapers"
-if [ -L "$root/online.knowmad.shaderwallpaper" ]; then
-    echo 'The existing wallpaper package is a symlink. Remove or relocate the link before installing; its target will not be changed.' >&2
-    exit 1
-fi
-echo 'This builds Shader Wallpaper against your installed Plasma libraries and installs it for your user.'
-echo 'The installer may offer to install build dependencies.'
-read -r -p 'Continue? [y/N] ' answer
-case "$answer" in y|Y|yes|YES) ;; *) echo 'Cancelled.'; exit 0;; esac
-tmp="$(mktemp -d "${TMPDIR:-/tmp}/shader-wallpaper-appimage.XXXXXXXX")"
-trap 'rm -rf -- "$tmp"' EXIT
-tar -xzf "$here/shader-wallpaper.tar.gz" -C "$tmp"
-pkg="$tmp/online.knowmad.shaderwallpaper"
-BUILD_DIR="$tmp/build" bash "$pkg/contents/scripts/build.sh" build --package "$pkg"
-mkdir -p "$root"
-if [ -L "$root/online.knowmad.shaderwallpaper" ]; then
-    echo 'The package became a symlink during the build; installation stopped.' >&2
-    exit 1
-fi
-if [ -e "$root/online.knowmad.shaderwallpaper" ]; then
-    # Older releases stored user data inside the package, which KPackage
-    # removes during upgrade. Keep a full copy for recovery before replacing it.
-    backup_root="$data_home/shaderwallpaper-backups"
-    mkdir -p "$backup_root"
-    backup="$(mktemp -d "$backup_root/package.XXXXXXXX")"
-    cp -a "$root/online.knowmad.shaderwallpaper/." "$backup/"
-    echo "Previous package backed up to $backup"
-    echo 'Legacy package data is retained there; it is not automatically migrated.'
-    action=--upgrade
-else
-    action=--install
-fi
-kpackagetool6 -t Plasma/Wallpaper --packageroot "$root" "$action" "$pkg"
-echo 'Log out and back in, or restart Plasma, to load the new engine.'
+appdir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+export PYTHONHOME="$appdir/usr"
+export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+unset PYTHONPATH
+export LD_LIBRARY_PATH="$appdir/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+[ "$#" -gt 0 ] || set -- --gui
+exec "$appdir/usr/bin/python3" "$appdir/usr/share/shader-wallpaper/manager/manage.py" "$@" --package "$appdir/usr/share/shader-wallpaper/package"
