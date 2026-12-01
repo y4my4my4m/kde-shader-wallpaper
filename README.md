@@ -69,6 +69,10 @@ compile the engine on the target machine. The binary must be compatible with
 the target's installed Plasma, Qt and KDE libraries; use a build made for
 the target distribution.
 
+The graphical manager uses Zenity or KDialog. If neither is present, use the
+AppImage's `install` and `uninstall` terminal arguments; a desktop notification
+is shown when `notify-send` is available.
+
 Open the AppImage and choose Install, then select Shader Wallpaper in Plasma's
 wallpaper settings. Choose Uninstall in the same AppImage before deleting it
 to remove the integration and restore the previous package. User shader data

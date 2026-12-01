@@ -5,4 +5,4 @@ Comment=Manage the Shader Wallpaper Plasma integration
 Exec=AppRun
 Icon=shader-wallpaper-installer
 Categories=Settings;DesktopSettings;
-Terminal=true
+Terminal=false
