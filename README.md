@@ -60,6 +60,23 @@ Packages include the engine, so there is no setup step.
 - **Arch Linux, Manjaro**: `cd packaging/arch && makepkg -si`
 - **Fedora, openSUSE**: build an RPM from `packaging/rpm/plasma-wallpaper-shader.spec`
 
+### AppImage installer
+
+The AppImage is an installer, not a standalone wallpaper: Plasma loads the
+engine inside its own process, so the engine must match the host's Qt and KDE
+libraries. Run the installer in a terminal; it builds and installs the plugin
+for the current user. A compiler and the development packages listed below
+are required. The installer can offer to install them. Restart Plasma or log
+out and back in after installation.
+Before upgrading, the installer backs up the old package under
+`$XDG_DATA_HOME/shaderwallpaper-backups/` (or
+`~/.local/share/shaderwallpaper-backups/` when unset). Legacy user data in
+that backup is preserved for manual recovery; it is not automatically migrated.
+
+To build the installer from a checkout, install [appimagetool](https://github.com/AppImage/appimagetool)
+and run `bash packaging/appimage/build.sh`. Set `APPIMAGETOOL` to its path if
+it is not on `PATH`. The resulting AppImage is written to `build/dist/`.
+
 ### From source
 
 ```bash
