@@ -318,6 +318,8 @@ def show_message(kind, message):
     elif shutil.which('kdialog'):
         option = '--error' if kind == 'error' else '--msgbox'
         subprocess.run(['kdialog', '--title', 'Shader Wallpaper', option, message], check=False)
+    elif shutil.which('notify-send'):
+        subprocess.run(['notify-send', 'Shader Wallpaper', message], check=False)
 
 
 def choose_action():

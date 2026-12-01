@@ -221,5 +221,11 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(manage.choose_action(), 'install')
             self.assertEqual(run.call_args.args[0][0], 'kdialog')
 
+    def test_missing_dialog_uses_desktop_notification(self):
+        with patch.object(manage.shutil, 'which', side_effect=lambda name: name == 'notify-send'), \
+             patch.object(manage.subprocess, 'run') as run:
+            manage.show_message('error', 'Install Zenity or KDialog')
+            self.assertEqual(run.call_args.args[0][0], 'notify-send')
+
 if __name__ == '__main__':
     unittest.main()
